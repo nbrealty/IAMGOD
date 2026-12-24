@@ -17,6 +17,8 @@
 // Each slot carries a `ch` height and a `sprite` hook; the renderer sizes the facade to
 // ch × 84 units and composites public/buildings/<sprite>.png in place.
 
+import { makeSpec, type FacadeSpec, type FacadeKind } from "./codeart/facades";
+
 export interface Building {
   x: number;
   width?: number;
@@ -41,6 +43,10 @@ export interface Building {
   // Enterable storefront: the AREAS room id to crossfade into when the controlled player walks
   // up to this building's door. Undefined = a normal (non-enterable) facade.
   enter?: string;
+  // Code-made facade (src/game/codeart): generated + baked at runtime at screen density. When set,
+  // it is drawn instead of `sprite`. `haze` (0–1) tints it toward the night sky for far rows.
+  code?: FacadeSpec;
+  haze?: number;
 }
 
 // The whole DISTRICT — the real Hollywood Blvd Commercial & Entertainment District,
@@ -246,6 +252,29 @@ const HOUSE_FILL: [string, number, number] = ["house-casa", 3.0, 1.631];
 // storefronts (within a block and across block edges) are always different stores.
 let shopCursor = 0;
 
+// ---- code-made lots (src/game/codeart) ----
+// Every procedural lot gets its own seed, so no two are alike. A fixed base seed keeps the city
+// identical between sessions (same seed → same street).
+let codeSeed = 1;
+function codeLot(kind: FacadeKind, side: "north" | "south", baseY?: number, growUp?: boolean, haze?: number): Building {
+  const spec = makeSpec(9000 + codeSeed++ * 37, kind);
+  return { x: 0, ch: spec.ch, aspect: spec.aspect, side, code: spec, baseY, growUp, haze };
+}
+// Filler pattern along a block face: painted shop, then two procedural lots, repeating, so the
+// hand-painted art stays in the mix and the street never repeats itself.
+let fillCursor = 0;
+function nextFiller(side: "north" | "south"): Building {
+  const k = fillCursor++ % 3;
+  if (k === 0) {
+    const [sp, ch, asp] = SHOP_FILL[shopCursor++ % SHOP_FILL.length];
+    return fill(sp, ch, asp, side);
+  }
+  // north faces have headroom for taller lots; the near (south) row must stay under the road
+  const r = (fillCursor * 7919) % 10;
+  if (side === "north") return codeLot(r < 2 ? "midrise" : r < 5 ? "twostory" : "shop", side);
+  return codeLot(r < 4 ? "twostory" : "shop", side);
+}
+
 // ---- which landmarks sit on which block (index = gap between CROSS_STREETS[i], [i+1]) ----
 // Positions verified against real Hollywood Blvd addresses (odd = which side varies; sides
 // are the documented ones). Empty faces fill with storefronts.
@@ -304,8 +333,8 @@ function buildFace(i: number, side: "north" | "south", lmKeys: string[]): Fronta
       push(fill(sp, ch, asp, side), ch * 84 * asp);
       continue;
     }
-    const [sp, ch, asp] = SHOP_FILL[shopCursor++ % SHOP_FILL.length];
-    push(fill(sp, ch, asp, side), ch * 84 * asp);
+    const b = nextFiller(side);
+    push(b, (b.ch ?? 4) * 84 * (b.aspect ?? 0.85));
   }
   return { key: `b${i}-${side}`, x0, x1, side, align: "center", gap, buildings: out };
 }
@@ -323,14 +352,17 @@ function buildResFace(i: number): Frontage {
   const x0 = blockX0(i), x1 = blockX1(i);
   const target = x1 - x0;
   const [sp, ch, asp] = HOUSE_FILL;
-  const w = ch * 84 * asp;
-  const gap = 340; // wide yards between houses → a scattered residential street, not a wall (was 150,
-  // which read as nearly touching once the sprites' transparent padding + tint bands overlapped)
+  // Yards between homes. The painted house-casa alternates with code-made bungalows and duplexes,
+  // so the back street reads as a lived-in neighbourhood rather than one house stamped out.
+  const gap = 120;
   const out: Building[] = [];
   let used = -gap;
+  let k = i;
   while (used < target - 300) {
-    out.push(fill(sp, ch, asp, "south", BACK_Y, true));
-    used += w + gap;
+    const b = k % 3 === 0 ? fill(sp, ch, asp, "south", BACK_Y, true) : codeLot(k % 3 === 1 ? "bungalow" : "duplex", "south", BACK_Y, true);
+    out.push(b);
+    used += (b.ch ?? 3) * 84 * (b.aspect ?? 1.4) + gap;
+    k++;
   }
   return { key: `res${i}`, x0, x1, side: "south", baseY: BACK_Y, align: "center", gap, buildings: out };
 }
@@ -343,7 +375,33 @@ export const ALL_FRONTAGES: Frontage[] = [...NORTH_FRONTAGES, ...SOUTH_FRONTAGES
 // The procedural silhouette skyline (genRow-generated dim boxes) was KILLED — it will be replaced
 // with real asset filler buildings. Kept as an empty export so the renderer's backdrop pass is a
 // harmless no-op until the replacement art is wired in.
-export const BACKDROP_BUILDINGS: Building[] = [];
+// Now refilled with CODE-MADE towers and mid-rises: a second, taller row standing a street behind
+// the north frontage (base hidden behind the north row), hazed toward the sky so it recedes. Laid
+// out per block so cross streets stay open; skips the Overture court's footprint.
+export const BACK_ROW_Y = NORTH_BASELINE - 300;
+function buildBackRow(): Building[] {
+  const out: Building[] = [];
+  for (let i = 0; i < BLOCK_COUNT; i++) {
+    let x = blockX0(i) + 10;
+    const x1 = blockX1(i) - 10;
+    let k = i * 5;
+    while (x < x1 - 200) {
+      const b = codeLot(k % 3 === 0 ? "midrise" : "tower", "north", BACK_ROW_Y, true, 0.42);
+      const w = (b.ch ?? 10) * 84 * (b.aspect ?? 0.45);
+      if (x + w > x1) break;
+      const overCourt = x + w > OVERTURE.cx - OVERTURE.courtHalf - 60 && x < OVERTURE.cx + OVERTURE.courtHalf + 60;
+      if (!overCourt) {
+        b.x = x;
+        b.width = w;
+        out.push(b);
+      }
+      x += w + 18;
+      k++;
+    }
+  }
+  return out;
+}
+export const BACKDROP_BUILDINGS: Building[] = buildBackRow();
 
 // Removed: the old code-drawn dark placeholder row behind the residential back-street. The real
 // house-casa sprites (RES_FRONTAGES) fill this row, so the placeholders only showed as dark boxes.

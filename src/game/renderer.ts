@@ -34,6 +34,9 @@ import { auraColor } from "../soul/appearance";
 import { SoulEngine } from "../soul/engine";
 import { type Camera, clampCamera, minZoomFor, screenToWorld, zoomAbout } from "./camera";
 import type { GodOverlay } from "./godOverlay";
+import { TieredCache } from "./codeart/cache";
+import { bakeFacade } from "./codeart/facades";
+import { bakeCar, makeCarSpec, type CarSpec } from "./codeart/vehicles";
 
 interface NpcRuntime {
   soul: Soul;
@@ -47,8 +50,10 @@ interface CarRuntime {
   x: number;
   y: number;
   dir: number;
-  speed: number;
+  speed: number; // cruising speed
+  v: number; // current speed (slows behind the car ahead)
   type: string;
+  code?: CarSpec; // code-made car (src/game/codeart/vehicles) instead of a painted sprite
 }
 
 // Ambient background pedestrians (public/npc/ped_NNN.png) — autonomous crowd filler that walks
@@ -61,7 +66,7 @@ interface AmbientPed {
   sprite: number; // index into the ped pool
   bob: number; // phase offset so they don't bob in sync
 }
-const AMBIENT_PED_COUNT = 54;
+const AMBIENT_PED_COUNT = 150; // was 54 — the boulevard should feel crowded
 // The pedestrian pool holds both front- and back-view art. Ambient peds walk the sidewalks
 // horizontally (mirrored L/R), so they must use only FRONT-facing sprites — otherwise a
 // back-view slot renders as someone always walking away. Hand-classified from the pool montage
@@ -543,6 +548,9 @@ export class HollywoodRenderer {
   private godOverlay: GodOverlay | null = null;
   // When true, ground surfaces use the code-generated tiles (CODE_TILE_SWAP) instead of the painted ones.
   private codeStreet = true;
+  // Code-made sprites (facades + cars) baked at screen density, tiered + memory-capped.
+  private codeArt = new TieredCache();
+  private codeShadowSrc = new Map<string, HTMLCanvasElement>(); // small copies for cast-shadow silhouettes
   // Observer-mode "look at this soul" camera ease (tapping a prayer in the queue). Seconds left.
   private focus: { id: string; t: number } | null = null;
 
@@ -572,16 +580,27 @@ export class HollywoodRenderer {
     // screen at any pan. Upper lane travels right, lower lane left; types/speeds vary.
     const upperY = ROAD_TOP + 48;
     const lowerY = ROAD_BOTTOM - 42;
+    // Four lanes (two each way) — Hollywood Blvd is a four-lane street. Two of every three cars are
+    // code-made (unique paint + body per seed); the rest are the painted vehicles.
     this.cars = [];
-    const N = 16;
+    const lanes = [
+      { y: upperY - 14, dir: 1 },
+      { y: upperY + 26, dir: 1 },
+      { y: lowerY - 30, dir: -1 },
+      { y: lowerY + 8, dir: -1 },
+    ];
+    const N = 48;
     for (let i = 0; i < N; i++) {
-      const upper = i % 2 === 0;
+      const lane = lanes[i % lanes.length];
+      const speed = 56 + ((i * 37) % 5) * 11;
       this.cars.push({
-        x: (WORLD_W / N) * i + (i % 3) * 140,
-        y: upper ? upperY : lowerY,
-        dir: upper ? 1 : -1,
-        speed: 62 + (i % 5) * 12,
+        x: (WORLD_W / (N / lanes.length)) * Math.floor(i / lanes.length) + (i % 7) * 90,
+        y: lane.y,
+        dir: lane.dir,
+        speed,
+        v: speed,
         type: VEHICLE_TYPES[i % VEHICLE_TYPES.length],
+        code: i % 3 === 0 ? undefined : makeCarSpec(4000 + i * 13),
       });
     }
 
@@ -672,11 +691,8 @@ export class HollywoodRenderer {
         if (pc && this.room) this.updateRoomPlayer(pc, dt);
         else if (pc) this.updateWorldPlayer(pc, dt);
       }
-      for (const car of this.cars) {
-        car.x += car.dir * car.speed * dt * moveScale;
-        if (car.x > WORLD_W + 60) car.x = -60;
-        if (car.x < -60) car.x = WORLD_W + 60;
-      }
+      this.updateTraffic(dt * moveScale);
+      this.codeArt.pump();
 
       this.render(t);
       this.raf = requestAnimationFrame(step);
@@ -689,6 +705,43 @@ export class HollywoodRenderer {
     this.raf = 0;
     this.cleanupInput?.();
     this.cleanupInput = null;
+  }
+
+  // Lane-following traffic: each car eases toward its cruising speed but slows to keep a gap behind
+  // the car ahead in its lane, so the denser four-lane street doesn't drive cars through each other.
+  private updateTraffic(dt: number): void {
+    if (dt <= 0) return;
+    const lanes = new Map<number, CarRuntime[]>();
+    for (const c of this.cars) {
+      const l = lanes.get(c.y);
+      if (l) l.push(c);
+      else lanes.set(c.y, [c]);
+    }
+    for (const lane of lanes.values()) {
+      const dir = lane[0].dir;
+      // order along travel direction: leader first
+      lane.sort((a, b) => (b.x - a.x) * dir);
+      for (let i = 0; i < lane.length; i++) {
+        const c = lane[i];
+        const ahead = lane[(i - 1 + lane.length) % lane.length];
+        let gap = (ahead.x - c.x) * dir;
+        if (gap <= 0) gap += WORLD_W + 120; // leader wraps around the world edge
+        const len = this.carLength(c) * 0.5 + this.carLength(ahead) * 0.5;
+        const room = gap - len - 26;
+        const target = room < 0 ? 0 : room < 90 ? Math.min(c.speed, ahead.v * (room / 90)) : c.speed;
+        c.v += (target - c.v) * Math.min(1, dt * 3);
+        c.x += dir * c.v * dt;
+        if (c.x > WORLD_W + 60) c.x = -60;
+        if (c.x < -60) c.x = WORLD_W + 60;
+      }
+    }
+  }
+
+  private carLength(c: CarRuntime): number {
+    if (c.code) return c.code.h * c.code.aspect;
+    const img = this.getVehicle(c.type);
+    const h = VEHICLES[c.type] ?? 54;
+    return img && img.naturalWidth > 0 ? h * (img.naturalWidth / img.naturalHeight) : h * 3;
   }
 
   // ---- movement (overworld vs room) + scene-swap transitions ----
@@ -1521,7 +1574,13 @@ export class HollywoodRenderer {
     this.drawMoveMarker(t); // tap-to-walk destination ring, on the ground under the actors
 
     // distant skyline silhouette — always furthest back
-    for (const b of BACKDROP_BUILDINGS) this.drawBuilding(b);
+    {
+      const vL = this.cam.x - 40, vR = this.cam.x + this.cssW / this.cam.zoom + 40;
+      for (const b of BACKDROP_BUILDINGS) {
+        if ((b.x ?? 0) + (b.width ?? 0) < vL || (b.x ?? 0) > vR) continue;
+        this.drawBuilding(b);
+      }
+    }
 
     // (b) UNIFIED DEPTH PASS — every upright actor (buildings, cars, lamps, props, peds, souls)
     // collected, viewport-culled, sorted by foot-Y (baseline), and drawn far→near. This is what
@@ -2460,6 +2519,7 @@ export class HollywoodRenderer {
   // else the nominal `aspect` authored on the lot (so layout is right on the first frame
   // and headless). This is what makes the row re-flow when a facade is regenerated.
   private aspectOf = (b: Building): number => {
+    if (b.code) return b.code.aspect;
     if (b.sprite) {
       const img = this.getBuildingSprite(b.sprite);
       if (img && img.complete && img.naturalWidth > 0) return img.naturalWidth / img.naturalHeight;
@@ -2469,6 +2529,17 @@ export class HollywoodRenderer {
 
   private drawBuilding(b: Building) {
     const ctx = this.ctx;
+
+    // Code-made facade: baked at the pixel height it occupies on screen (crisp at any zoom).
+    if (b.code) {
+      const spec = b.code;
+      const H = spec.ch * 84;
+      const key = `f${spec.seed}`;
+      const prio = b.haze ? 0 : 2; // street-front lots sharpen before the far row
+      const cv = this.codeArt.get(key, H * this.cam.zoom * this.dpr, (px) => bakeFacade(spec, px, b.haze ?? 0), prio);
+      if (cv) this.drawBuildingSprite(b, cv, key);
+      return;
+    }
 
     // Real facade art, when present, replaces the code-drawn placeholder.
     if (b.sprite) {
@@ -2709,6 +2780,25 @@ export class HollywoodRenderer {
   // One vehicle, wheel-anchored to its lane and mirrored to face travel. Drawn from the depth pass.
   private drawCar(car: CarRuntime, i: number): void {
     const ctx = this.ctx;
+    if (car.code) {
+      const spec = car.code;
+      const h = spec.h;
+      const cv = this.codeArt.get(`car${spec.seed}`, h * this.cam.zoom * this.dpr, (px) => bakeCar(spec, px), 1);
+      if (cv) {
+        const w = h * spec.aspect;
+        this.drawContactShadow(car.x, car.y, w * 0.9, h, 1, true);
+        ctx.save();
+        if (car.dir > 0) {
+          ctx.translate(car.x + w / 2, car.y - h);
+          ctx.scale(-1, 1);
+          ctx.drawImage(cv, 0, 0, w, h);
+        } else {
+          ctx.drawImage(cv, car.x - w / 2, car.y - h, w, h);
+        }
+        ctx.restore();
+      }
+      return;
+    }
     const img = this.getVehicle(car.type);
     if (img && img.complete && img.naturalWidth > 0) {
       const h = VEHICLES[car.type] ?? 54;
@@ -3021,11 +3111,11 @@ export class HollywoodRenderer {
 
   // Composite a facade image at its character-height scale, feet-anchored to the
   // building's baseline and horizontally centered on its slot.
-  private drawBuildingSprite(b: Building, img: HTMLImageElement) {
+  private drawBuildingSprite(b: Building, img: HTMLImageElement | HTMLCanvasElement, codeKey?: string) {
     const ctx = this.ctx;
     const side = b.side ?? "north";
     const H = (b.ch ?? (b.height ?? 90) / 84) * 84;
-    const w = H * (img.naturalWidth / img.naturalHeight);
+    const w = H * (srcW(img) / srcH(img));
     const cx = b.x + (b.width ?? 120) / 2;
     // Every building's BASE sits on its sidewalk line and grows UP. The near row's sidewalk
     // is in the foreground (below the road), so it grows up toward but never onto the road.
@@ -3039,8 +3129,21 @@ export class HollywoodRenderer {
     // veil rectangles that printed the vertical "black streaks" through the sprites' transparent
     // padding. Far (north) row a touch lighter so it recedes.
     const depthScale = side === "north" ? 0.85 : 1;
-    const skey = img.src;
-    this.drawCastShadow(skey, img, cx, baseY, w, H);
+    if (codeKey) {
+      // code-made: build the shadow silhouette once from a small copy (the bake tier changes with
+      // zoom and can be evicted; the soft shadow doesn't need the detail)
+      let small = this.codeShadowSrc.get(codeKey);
+      if (!small && srcH(img) > 0) {
+        small = document.createElement("canvas");
+        small.height = 160;
+        small.width = Math.max(1, Math.round(160 * (srcW(img) / srcH(img))));
+        small.getContext("2d")?.drawImage(img, 0, 0, small.width, small.height);
+        this.codeShadowSrc.set(codeKey, small);
+      }
+      if (small && !b.haze) this.drawCastShadow(`code:${codeKey}`, small, cx, baseY, w, H);
+    } else {
+      this.drawCastShadow((img as HTMLImageElement).src, img, cx, baseY, w, H);
+    }
     this.drawContactShadow(cx, baseY, w, H, depthScale, true);
     const prev = ctx.imageSmoothingEnabled;
     ctx.imageSmoothingEnabled = true;

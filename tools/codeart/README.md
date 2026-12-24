@@ -18,3 +18,23 @@ Run from the repo root with Python 3 + Pillow + NumPy:
 wiring it in. In game, the storefronts are in `SHOP_FILL` (sceneData.ts) and the street tiles
 are behind the "Code street" toggle (renderer.ts `CODE_TILE_SWAP`). The runtime glows in
 God Mode come from `src/game/procFx.ts`.
+
+## In-game generator (no image files at all)
+
+`src/game/codeart/` draws buildings and cars at runtime:
+
+| File | What |
+| --- | --- |
+| `core.ts` | seeded RNG, periodic value noise + fBm, tileable materials (stucco, brick, tile, siding, wood, concrete, glass), neon/painted lettering, the house outline + key light |
+| `facades.ts` | shops, two-storey shops, mid-rises, towers, bungalows, duplexes; every lot has its own seed |
+| `vehicles.ts` | sedans, hatchbacks, SUVs, pickups, taxis, sports cars, wagons |
+| `cache.ts` | bakes each sprite at the pixel height it fills on screen (power-of-two tiers, 128–2048 px), with a per-frame time budget and an ~18 MP memory cap |
+
+Why not 8K bitmaps: a phone can't hold hundreds of 8K textures in memory. Drawing from code at the
+screen's real density gives the same sharpness where you look, at a fraction of the memory.
+
+Dev tools (need `@napi-rs/canvas`; pass its `node_modules` folder as `CANVAS_DIR`):
+
+    node --experimental-strip-types tools/codeart/preview.mjs shop,tower 5   # contact sheets
+    bun tools/codeart/street-preview.ts 9300 11400 out.png                   # a slice of the real layout
+    bun tools/codeart/frame-test.ts god out.png                              # the REAL renderer, headless, with frame timings
