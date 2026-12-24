@@ -24,3 +24,6 @@ release/
 *.log
 .idea/
 .vscode/
+
+# Python bytecode from tools/codeart
+__pycache__/
