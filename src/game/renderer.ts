@@ -33,6 +33,7 @@ import type { Soul } from "../soul/types";
 import { auraColor } from "../soul/appearance";
 import { SoulEngine } from "../soul/engine";
 import { type Camera, clampCamera, minZoomFor, screenToWorld, zoomAbout } from "./camera";
+import type { GodOverlay } from "./godOverlay";
 
 interface NpcRuntime {
   soul: Soul;
@@ -528,6 +529,10 @@ export class HollywoodRenderer {
   private skylineBuf?: HTMLCanvasElement; // offscreen for tinting the skyline silhouette in isolation
   private tapHandler: ((cssX: number, cssY: number) => void) | null = null;
   private onRoomChange: ((room: string | null) => void) | null = null;
+  // God Mode layer (prayer markers + intervention flourishes), drawn over the overworld. Null = off.
+  private godOverlay: GodOverlay | null = null;
+  // Observer-mode "look at this soul" camera ease (tapping a prayer in the queue). Seconds left.
+  private focus: { id: string; t: number } | null = null;
 
   // input state
   private pointers = new Map<number, { x: number; y: number }>();
@@ -644,6 +649,12 @@ export class HollywoodRenderer {
       // player-controlled character: WASD / arrows / on-screen D-pad. Real-time speed
       // (not scaled by sim time-speed). Frozen mid-transition. In a room, movement is bounded
       // to the painted floor and there's no follow-camera (the plate fills the frame).
+      if (this.focus && !this.controlledId && !this.room) {
+        const f = this.npcs.find((n) => n.soul.id === this.focus!.id);
+        if (f) this.followCam(f.x, f.y - 40);
+        this.focus.t -= dt;
+        if (this.focus.t <= 0 || !f) this.focus = null;
+      }
       if (this.controlledId && !this.trans) {
         const pc = this.npcs.find((n) => n.soul.id === this.controlledId);
         if (pc && this.room) this.updateRoomPlayer(pc, dt);
@@ -950,6 +961,19 @@ export class HollywoodRenderer {
     this.outfits.set(soulId, stem);
   }
 
+  // Turn the God Mode overlay on (pass the overlay) or off (null).
+  setGodOverlay(o: GodOverlay | null) {
+    this.godOverlay = o;
+  }
+
+  // Observer mode: glide the camera to a soul and zoom in enough to see them (prayer queue taps).
+  focusSoul(id: string) {
+    if (this.controlledId || this.room) return;
+    const minZ = minZoomFor(this.cssW, this.cssH, WORLD_W, WORLD_H);
+    if (this.cam.zoom < minZ * 1.8) this.zoomAt((minZ * 1.8) / this.cam.zoom, this.cssW / 2, this.cssH / 2);
+    this.focus = { id, t: 1.6 };
+  }
+
   // Hold / release a movement direction — called by the D-pad and keyboard.
   setMove(dir: "up" | "down" | "left" | "right", pressed: boolean) {
     if (pressed) this.held.add(dir);
@@ -1070,7 +1094,7 @@ export class HollywoodRenderer {
       } else {
         const dx = p.x - prev.x;
         const dy = p.y - prev.y;
-        if (!this.controlledId) this.panBy(dx, dy); // camera follows the player instead
+        if (!this.controlledId) { this.focus = null; this.panBy(dx, dy); } // camera follows the player instead
         if (this.downPos && Math.hypot(p.x - this.downPos.x, p.y - this.downPos.y) > TAP_THRESHOLD) {
           this.moved = true;
         }
@@ -1497,6 +1521,10 @@ export class HollywoodRenderer {
     this.drawGoldenHour();
     this.drawLights();
     this.drawPostGrade();
+    if (this.godOverlay) {
+      ctx.setTransform(s, 0, 0, s, -this.cam.x * s, -this.cam.y * s);
+      this.godOverlay.draw(ctx, this.npcs.map((n) => ({ id: n.soul.id, x: n.x, y: n.y })), this.cam.zoom, t / 1000);
+    }
   }
 
   // Final cohesion pass in SCREEN space (device pixels, independent of the world camera): a real,

@@ -1,5 +1,6 @@
 import { useEffect, useReducer } from "react";
 import type { SoulEngine } from "../soul/engine";
+import { FAITH_MAX, type GodLoop } from "../soul/prayer";
 import { SupabaseBadge } from "./SupabaseBadge";
 
 const SPEEDS = [
@@ -11,11 +12,12 @@ const SPEEDS = [
 
 interface Props {
   engine: SoulEngine;
+  god?: GodLoop | null; // God Mode: the gauges show live Faith and average Belief
   speed: number;
   onSpeed: (s: number) => void;
 }
 
-export function Hud({ engine, speed, onSpeed }: Props) {
+export function Hud({ engine, god, speed, onSpeed }: Props) {
   // Poll the engine clock for display (the engine owns sim time).
   const [, force] = useReducer((x) => x + 1, 0);
   useEffect(() => {
@@ -48,15 +50,15 @@ export function Hud({ engine, speed, onSpeed }: Props) {
       <div className="hud-right">
         <div className="faith">
           <div className="gauge-row">
-            <span className="gauge-label">PRESENCE</span>
+            <span className="gauge-label">{god ? `FAITH ${Math.floor(god.faith)}` : "PRESENCE"}</span>
             <div className="gauge-track">
-              <div className="gauge-fill presence" style={{ width: "82%" }} />
+              <div className="gauge-fill presence" style={{ width: god ? `${(god.faith / FAITH_MAX) * 100}%` : "82%" }} />
             </div>
           </div>
           <div className="gauge-row">
-            <span className="gauge-label">TRUST</span>
+            <span className="gauge-label">{god ? `BELIEF ${Math.round(god.avgBelief())}` : "TRUST"}</span>
             <div className="gauge-track">
-              <div className="gauge-fill trust" style={{ width: "47%" }} />
+              <div className="gauge-fill trust" style={{ width: god ? `${god.avgBelief()}%` : "47%" }} />
             </div>
           </div>
         </div>

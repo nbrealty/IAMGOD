@@ -5,9 +5,11 @@ import { maslowLevel, emotionLabel, chakraState, formatMoney } from "../soul/der
 import { deriveAppearance } from "../soul/appearance";
 import { InventoryGrid } from "./InventoryGrid";
 import { equippedStem } from "../game/inventory";
+import type { GodLoop } from "../soul/prayer";
 
 interface Props {
   engine: SoulEngine;
+  god?: GodLoop | null;
   soulId: string | null;
   equipped: Record<string, string>;
   onEquip: (soulId: string, stem: string) => void;
@@ -41,7 +43,7 @@ function Bar({ value, ceiling, kind }: { value: number; ceiling?: number; kind: 
   );
 }
 
-export function SoulProfilePanel({ engine, soulId, equipped, onEquip, onClose }: Props) {
+export function SoulProfilePanel({ engine, god, soulId, equipped, onEquip, onClose }: Props) {
   // The engine mutates souls in place; re-render on an interval so the panel shows
   // live values while it's open.
   const [, force] = useReducer((x) => x + 1, 0);
@@ -71,6 +73,12 @@ export function SoulProfilePanel({ engine, soulId, equipped, onEquip, onClose }:
           {soul.occupation} · {soul.archetype} · {soul.age}
         </p>
         {soul.faction && <p className="panel-faction">Affiliated · {soul.faction}</p>}
+        {god && (
+          <p className="panel-belief">
+            ✦ Belief in you {Math.round(god.beliefOf(soul.id))}
+            {god.statusOf(soul.id) ? ` · ${god.statusOf(soul.id)}` : ""}
+          </p>
+        )}
 
         <div className="panel-live">
           <span className="chip">Maslow {maslow.level}</span>

@@ -264,6 +264,10 @@ export class SoulEngine {
   day = 1;
   private acc = 0; // leftover sim-minutes between fixed ticks
   log: Transition[] = [];
+  // Optional per-fixed-tick hook, run after every soul has ticked. The god loop (prayer.ts)
+  // hangs here so prayers, faith income and timed interventions advance on the SAME sim clock
+  // as the souls (pausing / 5× / 20× all apply) without the engine knowing about them.
+  onTick?: (dtMin: number, absMinutes: number) => void;
 
   constructor(souls: Soul[], startMinutes = 14 * 60 + 34) {
     this.souls = souls.map((s) => {
@@ -293,6 +297,7 @@ export class SoulEngine {
           if (this.log.length > 200) this.log.splice(0, this.log.length - 200);
         }
       }
+      this.onTick?.(TICK_MINUTES, this.day * 1440 + this.clockMinutes);
     }
   }
 

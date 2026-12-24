@@ -9,6 +9,9 @@ import { applyReading, type ReadingOutcome, type Reading } from "../soul/buzios"
 import { formatMoney } from "../soul/derive";
 import { BuziosReadingScene } from "../components/BuziosReadingScene";
 import { YaraFrontDesk } from "../components/YaraFrontDesk";
+import { GodModePanel } from "../components/GodModePanel";
+import { GodOverlay } from "./godOverlay";
+import type { GodLoop } from "../soul/prayer";
 
 // What Yara charges for a búzios reading (deducted from the controlled soul's wallet on accept).
 const READING_PRICE = 75;
@@ -47,11 +50,12 @@ export const PLAYABLE_CHARACTERS: { id: string | null; label: string }[] = [
 
 interface Props {
   engine: SoulEngine;
+  god: GodLoop;
   controlledId: string | null;
   onControlledChange: (id: string | null) => void;
 }
 
-export function HollywoodScene({ engine, controlledId, onControlledChange }: Props) {
+export function HollywoodScene({ engine, god, controlledId, onControlledChange }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<HollywoodRenderer | null>(null);
@@ -70,6 +74,11 @@ export function HollywoodScene({ engine, controlledId, onControlledChange }: Pro
   const [equipped, setEquipped] = useState<Record<string, string>>({});
   const equippedRef = useRef(equipped);
   const equip = (soulId: string, stem: string) => setEquipped((m) => ({ ...m, [soulId]: stem }));
+  // God Mode: the world-space prayer layer + which prayer the player has picked in the queue.
+  const overlayRef = useRef<GodOverlay | null>(null);
+  if (!overlayRef.current) overlayRef.current = new GodOverlay(god);
+  const [prayerId, setPrayerId] = useState<string | null>(null);
+  const godMode = controlledId === null;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -112,7 +121,13 @@ export function HollywoodScene({ engine, controlledId, onControlledChange }: Pro
   // the first render, once the renderer above has mounted).
   useEffect(() => {
     rendererRef.current?.setControlled(controlledId);
+    rendererRef.current?.setGodOverlay(controlledId === null ? overlayRef.current : null);
+    setPrayerId(null);
   }, [controlledId]);
+
+  useEffect(() => {
+    if (overlayRef.current) overlayRef.current.selectedPrayerId = prayerId;
+  }, [prayerId]);
 
   // Push equip changes to the renderer live and keep the mount-time ref in sync.
   useEffect(() => {
@@ -153,7 +168,7 @@ export function HollywoodScene({ engine, controlledId, onControlledChange }: Pro
   };
 
   return (
-    <div className="scene-stage" ref={wrapRef}>
+    <div className={`scene-stage ${godMode ? "god" : ""}`} ref={wrapRef}>
       <canvas ref={canvasRef} className="scene-canvas" />
 
       <div className="char-switcher">
@@ -339,8 +354,21 @@ export function HollywoodScene({ engine, controlledId, onControlledChange }: Pro
         </div>
       )}
 
+      {godMode && roomId === null && (
+        <GodModePanel
+          god={god}
+          selectedId={prayerId}
+          onSelect={(p) => {
+            setPrayerId(p ? p.id : null);
+            if (p) rendererRef.current?.focusSoul(p.soulId);
+          }}
+          onOpenSoul={(id) => setSelectedId(id)}
+        />
+      )}
+
       <SoulProfilePanel
         engine={engine}
+        god={godMode ? god : null}
         soulId={selectedId}
         equipped={equipped}
         onEquip={equip}
