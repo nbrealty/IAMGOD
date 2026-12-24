@@ -79,6 +79,10 @@ export function HollywoodScene({ engine, god, controlledId, onControlledChange }
   if (!overlayRef.current) overlayRef.current = new GodOverlay(god);
   const [prayerId, setPrayerId] = useState<string | null>(null);
   const godMode = controlledId === null;
+  const [codeStreet, setCodeStreet] = useState(true); // code-generated street tiles on/off (A/B)
+  useEffect(() => {
+    rendererRef.current?.setCodeStreet(codeStreet);
+  }, [codeStreet]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -297,6 +301,18 @@ export function HollywoodScene({ engine, god, controlledId, onControlledChange }
             </button>
           </div>
         </div>
+      )}
+
+      {roomId === null && (
+        <button
+          className={`codeart-btn ${codeStreet ? "on" : ""}`}
+          onPointerUp={(e) => {
+            e.preventDefault();
+            setCodeStreet((v) => !v);
+          }}
+        >
+          {codeStreet ? "🧪 Code street: ON" : "🎨 Painted street"}
+        </button>
       )}
 
       <div className="zoom-controls">

@@ -267,6 +267,14 @@ const TILE_WORLD: Record<string, number> = {
   "soil.jpg": 140,
   "plaza.jpg": 210,
   "backlot.jpg": 420, // the paved ground behind the buildings — large so its mirror-tile barely repeats
+  // Code-made tiles (tools/codeart/street.py): 2×2 concrete slabs per tile → ~65u slabs.
+  "code-sidewalk.jpg": 130,
+  "code-asphalt.jpg": 220,
+};
+// "Code street" mode swaps these hand-made tiles for their code-generated versions (A/B compare).
+const CODE_TILE_SWAP: Record<string, string> = {
+  "sidewalk.jpg": "code-sidewalk.jpg",
+  "asphalt.jpg": "code-asphalt.jpg",
 };
 const GROUND_FALLBACK: Record<string, string> = {
   "asphalt.jpg": "#33322f",
@@ -275,6 +283,8 @@ const GROUND_FALLBACK: Record<string, string> = {
   "soil.jpg": "#38301f",
   "plaza.jpg": "#b6a877",
   "backlot.jpg": "#2a2724",
+  "code-sidewalk.jpg": "#6b6763",
+  "code-asphalt.jpg": "#433f43",
 };
 // Below this zoom the whole district is in frame; skip pattern tiling and just flat-fill.
 const TILE_ZOOM_GATE = 0.24;
@@ -531,6 +541,8 @@ export class HollywoodRenderer {
   private onRoomChange: ((room: string | null) => void) | null = null;
   // God Mode layer (prayer markers + intervention flourishes), drawn over the overworld. Null = off.
   private godOverlay: GodOverlay | null = null;
+  // When true, ground surfaces use the code-generated tiles (CODE_TILE_SWAP) instead of the painted ones.
+  private codeStreet = true;
   // Observer-mode "look at this soul" camera ease (tapping a prayer in the queue). Seconds left.
   private focus: { id: string; t: number } | null = null;
 
@@ -959,6 +971,11 @@ export class HollywoodRenderer {
   // the new sprite (and its `_back`) load lazily and swap in once decoded.
   setOutfit(soulId: string, stem: string) {
     this.outfits.set(soulId, stem);
+  }
+
+  // A/B the ground: code-generated street tiles (true) vs the original painted tiles (false).
+  setCodeStreet(on: boolean) {
+    this.codeStreet = on;
   }
 
   // Turn the God Mode overlay on (pass the overlay) or off (null).
@@ -2823,6 +2840,7 @@ export class HollywoodRenderer {
   // adjacent surfaces (road ↔ cross-street) tile seamlessly. Flat-fills when the texture isn't
   // ready or when zoomed too far out to read the detail.
   private fillTiled(x0: number, y0: number, x1: number, y1: number, name: string): void {
+    if (this.codeStreet) name = CODE_TILE_SWAP[name] ?? name;
     const ctx = this.ctx;
     const vx = this.cam.x;
     const vy = this.cam.y;
