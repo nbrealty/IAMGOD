@@ -14,7 +14,7 @@ const { bakeCar, makeCarSpec } = await import("../../src/game/codeart/vehicles.t
 
 const X0 = Number(process.argv[2] ?? 9300), X1 = Number(process.argv[3] ?? 11000);
 const OUT = process.argv[4] ?? "/tmp/fxprev/street-view.png";
-const Y0 = 0, Y1 = 2000, Z = 0.75; // world → px
+const Y0 = 0, Y1 = 2000, Z = Number(process.env.Z ?? 0.75); // world → px
 const cv = createCanvas(Math.round((X1 - X0) * Z), Math.round((Y1 - Y0) * Z));
 const g = cv.getContext("2d");
 g.scale(Z, Z);

@@ -385,9 +385,14 @@ function buildBackRow(): Building[] {
     let x = blockX0(i) + 10;
     const x1 = blockX1(i) - 10;
     let k = i * 5;
-    while (x < x1 - 200) {
-      const b = codeLot(k % 3 === 0 ? "midrise" : "tower", "north", BACK_ROW_Y, true, 0.42);
-      const w = (b.ch ?? 10) * 84 * (b.aspect ?? 0.45);
+    while (x < x1 - 160) {
+      // try a few seeds/kinds until one fits the space left on this block (no half-empty backs)
+      let b = codeLot(k % 3 === 0 ? "midrise" : "tower", "north", BACK_ROW_Y, true, 0.42);
+      let w = (b.ch ?? 10) * 84 * (b.aspect ?? 0.45);
+      for (let tries = 0; x + w > x1 && tries < 6; tries++) {
+        b = codeLot(tries % 2 ? "tower" : "midrise", "north", BACK_ROW_Y, true, 0.42);
+        w = (b.ch ?? 10) * 84 * (b.aspect ?? 0.45);
+      }
       if (x + w > x1) break;
       const overCourt = x + w > OVERTURE.cx - OVERTURE.courtHalf - 60 && x < OVERTURE.cx + OVERTURE.courtHalf + 60;
       if (!overCourt) {
